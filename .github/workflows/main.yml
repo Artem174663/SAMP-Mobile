@@ -26,9 +26,30 @@ jobs:
         with:
           gradle-version: '8.13'
 
-      - name: Replace dead Splunk repository with working mirror
+      - name: Mirror Splunk Mint artifacts into local Maven repo
         run: |
-          grep -rl "mint.splunk.com" --include="*.gradle" --include="*.kts" . | xargs -r sed -i "s#mint\.splunk\.com[^'\"]*#maven.icm.edu.pl/artifactory/repo/#g"
+          BASE="https://maven.icm.edu.pl/artifactory/repo"
+          DEST="$GITHUB_WORKSPACE/mint-local-maven"
+          crawl() {
+            local path="$1" depth="$2" links
+            [ "$depth" -gt 4 ] && return 0
+            links=$(curl -skL "$BASE/$path") || return 0
+            echo "$links" | grep -oE 'href="[^"]+"' | sed -E 's/.*href="//; s/"$//' | while read -r link; do
+              case "$link" in
+                *..*|*\?*|http*|\#*) continue;;
+                */) crawl "$path$link" $((depth+1));;
+                *) mkdir -p "$DEST/$(dirname "$path$link")" && curl -skf "$BASE/$path$link" -o "$DEST/$path$link" || true;;
+              esac
+            done
+          }
+          crawl "com/splunk/" 0
+          echo "===== Mirrored files ====="
+          find "$DEST" -type f
+
+      - name: Point Gradle at local mirror instead of dead Splunk repo
+        run: |
+          grep -rl "mint.splunk.com" --include="*.gradle" --include="*.kts" . | xargs -r sed -i "s#mint\.splunk\.com[^'\"]*#file://$GITHUB_WORKSPACE/mint-local-maven#g"
+          grep -rn "mint-local-maven" . --include="*.gradle" --include="*.kts" | head -20
 
       - name: Build APK
         run: gradle assembleDebug --no-daemon --stacktrace --info
