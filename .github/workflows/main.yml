@@ -26,6 +26,10 @@ jobs:
         with:
           gradle-version: '8.13'
 
+      - name: Replace dead Splunk repository with working mirror
+        run: |
+          grep -rl "mint.splunk.com" --include="*.gradle" --include="*.kts" . | xargs -r sed -i "s#mint\.splunk\.com[^'\"]*#maven.icm.edu.pl/artifactory/repo/#g"
+
       - name: Build APK
         run: gradle assembleDebug --no-daemon --stacktrace --info
 
