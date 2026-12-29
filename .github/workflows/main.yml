@@ -8,6 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -26,23 +27,25 @@ jobs:
         with:
           gradle-version: '8.13'
 
-      - name: Mirror Splunk Mint artifacts into local Maven repo
+      - name: Show Splunk/Mint references in Gradle files
+        run: grep -rn -iE "splunk|mint" --include="*.gradle" --include="*.kts" . || true
+
+      - name: Mirror Splunk Mint artifacts into local Maven repo (bounded)
         run: |
           BASE="https://maven.icm.edu.pl/artifactory/repo"
+          API="https://maven.icm.edu.pl/artifactory/api/storage/repo"
           DEST="$GITHUB_WORKSPACE/mint-local-maven"
-          crawl() {
-            local path="$1" depth="$2" links
-            [ "$depth" -gt 4 ] && return 0
-            links=$(curl -skL "$BASE/$path") || return 0
-            echo "$links" | grep -oE 'href="[^"]+"' | sed -E 's/.*href="//; s/"$//' | while read -r link; do
-              case "$link" in
-                *..*|*\?*|http*|\#*) continue;;
-                */) crawl "$path$link" $((depth+1));;
-                *) mkdir -p "$DEST/$(dirname "$path$link")" && curl -skf "$BASE/$path$link" -o "$DEST/$path$link" || true;;
-              esac
+          for GROUP_PATH in com/splunk com/splunk.mint; do
+            echo "===== Listing $GROUP_PATH ====="
+            curl -sk --max-time 90 "$API/$GROUP_PATH?list&deep=1&listFolders=0" -o /tmp/list.json || true
+            head -c 2000 /tmp/list.json || true
+            grep -o '"uri":"[^"]*"' /tmp/list.json | sed 's/"uri":"//; s/"$//' | while read -r u; do
+              rel="${u#/artifactory/repo/}"
+              [ -z "$rel" ] && continue
+              mkdir -p "$DEST/$(dirname "$rel")"
+              curl -sk --max-time 300 "$BASE/$rel" -o "$DEST/$rel" || true
             done
-          }
-          crawl "com/splunk/" 0
+          done
           echo "===== Mirrored files ====="
           find "$DEST" -type f
 
